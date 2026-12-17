@@ -473,3 +473,146 @@ kayit/
 | `ros2 bag info <ad>` | Kaydın bilgilerini gösterir |
 | `ros2 bag play <ad>` | Kaydı tekrar oynatır |
 | `ros2 topic echo <topic>` | Topic'teki mesajları ekrana yazar |
+
+
+
+ Görüntü İşleme — Notlarım
+
+> Görüntü işlemede kullanılan node'lar hakkında bilgi notu.
+
+---
+
+## 1. Genel mantık
+
+ROS 2'de görüntü işleme tek bir programla yapılmıyor. Her biri tek bir iş yapan node'lar var ve bunlar topic'ler üzerinden birbirine bağlanıyor:
+
+```
+Kamera node'u → image_proc → Benim işleme node'um → Karar node'u
+```
+
+- Kamera node'u görüntüyü alıyor.
+- `image_proc` görüntüyü düzeltiyor (bu adım isteğe bağlı).
+- Benim node'um görüntüyü işleyip bir sonuç çıkarıyor.
+- Karar node'u bu sonuca göre karar veriyor.
+
+**Neden böyle:** Her parça ayrı olduğu için birini değiştirince diğerlerine dokunmam gerekmiyor. Mesela kamerayı değiştirirsem sadece kamera node'u değişiyor.
+
+---
+
+## 2. Kamera node'u
+
+**Ne yapıyor:** Kameradan görüntüyü okuyup ROS'a topic olarak yayınlıyor.
+
+- Kullanılan paketler: `v4l2_camera` veya `usb_cam`
+- Çalıştırma: `ros2 run v4l2_camera v4l2_camera_node`
+
+**Yayınladığı topic'ler:**
+
+| Topic | İçinde ne var? |
+|---|---|
+| `/image_raw` | Kameradan gelen ham görüntü |
+| `/camera_info` | Kameranın bilgileri: çözünürlük ve lensin görüntüyü ne kadar bozduğu |
+
+---
+
+## 3. Kamera kalibrasyonu
+
+- Her kamera lensi görüntüyü biraz bozuyor. Özellikle kenarlarda düz çizgiler eğri görünüyor.
+- `camera_calibration` paketiyle kameraya dama tahtası desenini farklı açılardan gösterince bu bozulma ölçülüyor.
+- Sonuç bir dosyaya kaydediliyor ve kamera node'u bunu `/camera_info` ile yayınlıyor.
+
+**Ne zaman gerekli:**
+- Mesafe ölçmek gibi hassas işler yapacaksam → gerekli.
+- Sadece nesne veya tabela tanıyacaksam → şart değil.
+
+---
+
+## 4. image_proc (ön işleme)
+
+**Ne yapıyor:** `/image_raw` ve `/camera_info`'yu alıp görüntüyü düzeltiyor.
+
+- **Rectify:** Lens bozulmasını düzeltiyor, sonucu `/image_rect` topic'ine yayınlıyor.
+- **Debayer:** Bazı kameraların ham renk verisini normal renkli görüntüye çeviriyor.
+
+Kalibrasyon yapmadıysam bu adımı atlayıp doğrudan `/image_raw` ile çalışabilirim.
+
+---
+
+## 5. Benim işleme node'um
+
+Asıl işi yapan node bu ve onu ben yazıyorum. Yaptığı işler sırasıyla:
+1. `/image_raw` topic'ine abone oluyor.
+2. Gelen görüntüyü OpenCV ile işliyor.
+3. Sonucu başka bir topic'e yayınlıyor.
+
+### cv_bridge
+- Node değil, kütüphane.
+- ROS'un görüntü mesajını OpenCV'nin kullanabileceği hâle çeviriyor, gerekirse tersini de yapıyor.
+- ROS ile OpenCV'yi birbirine bağlayan parça bu, mutlaka öğrenmem lazım.
+
+| Fonksiyon | Yönü |
+|---|---|
+| `imgmsg_to_cv2(msg, 'bgr8')` | ROS mesajı → OpenCV görüntüsü |
+| `cv2_to_imgmsg(goruntu, 'mono8')` | OpenCV görüntüsü → ROS mesajı |
+
+### Örnek node
+```python
+import rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import Image
+from cv_bridge import CvBridge
+import cv2
+
+class GoruntuIsleyici(Node):
+    def __init__(self):
+        super().__init__('goruntu_isleyici')
+        self.bridge = CvBridge()
+        # /image_raw'a abone ol, her görüntü gelince geldi() çalışsın
+        self.create_subscription(Image, '/image_raw', self.geldi, 10)
+        # sonucu /islenmis topic'ine yayınlayacağım
+        self.yayinci = self.create_publisher(Image, '/islenmis', 10)
+
+    def geldi(self, msg):
+        kare = self.bridge.imgmsg_to_cv2(msg, 'bgr8')      # ROS → OpenCV
+        gri = cv2.cvtColor(kare, cv2.COLOR_BGR2GRAY)       # gri tonlama
+        kenarlar = cv2.Canny(gri, 50, 150)                 # kenar bulma
+        self.yayinci.publish(self.bridge.cv2_to_imgmsg(kenarlar, 'mono8'))  # OpenCV → ROS
+
+def main():
+    rclpy.init()
+    rclpy.spin(GoruntuIsleyici())
+
+if __name__ == '__main__':
+    main()
+```
+
+### Gerçek projede
+- Genelde işlenmiş görüntü değil, **sonuç** yayınlanıyor: bulunan nesneler, şeridin konumu, tabelanın türü gibi.
+- Karar node'u görüntüyle değil, bu sonuçla çalışıyor.
+- YOLO gibi bir model kullanacaksam o da bu node'un içinde çalışıyor.
+
+---
+
+## 6. Mesaj tipleri
+
+| Mesaj tipi | Ne taşıyor? |
+|---|---|
+| `sensor_msgs/Image` | Sıkıştırılmamış görüntü. En çok kullanılan. |
+| `sensor_msgs/CompressedImage` | JPEG/PNG olarak sıkıştırılmış görüntü. Daha az yer kaplıyor. |
+| `sensor_msgs/CameraInfo` | Kamera kalibrasyon bilgileri |
+
+**image_transport:**
+- Görüntü topic'ini otomatik olarak sıkıştırılmış hâlde de yayınlayan sistem.
+- Kamera node'ları genelde `/image_raw` ile birlikte `/image_raw/compressed` topic'ini de açıyor.
+
+---
+
+## 7. Kontrol ve test araçları
+
+| Araç | Ne işe yarıyor? |
+|---|---|
+| `ros2 run rqt_image_view rqt_image_view` | Görüntü topic'ini canlı izliyorum |
+| `ros2 topic hz /image_raw` | Saniyede kaç kare geldiğini gösteriyor |
+| `ros2 topic list` | Açık olan topic'leri listeliyor |
+| `rqt_graph` | Hangi node'un hangi topic'e bağlı olduğunu şema olarak gösteriyor |
+| `ros2 bag record /image_raw` | Görüntüyü kaydediyor, sonra kamera olmadan test yapabiliyorum |
