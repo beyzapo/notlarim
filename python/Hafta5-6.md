@@ -290,3 +290,186 @@ docker run --rm --network host -v $(pwd):/app -w /app arac-kodu
 - Kod çalışırken değiştirirsem çalışan Python programı eski hâliyle devam eder. Yeni kod için container'ı yeniden başlatırım, build gerekmez.
 - **Volume'ün değiştiremedikleri:** Python sürümü ve kurulu kütüphaneler image'dan gelir. Yeni bir kütüphane (ör. `numpy`) eklersem Dockerfile'a `RUN pip install numpy` yazıp **yeniden build** etmem gerekir.
 - Geliştirirken volume ile çalışırım. Kod son hâlini alınca bir kez build alırım, böylece image'da da güncel kod olur ve volume olmadan da (arkadaşlarımda, Docker Compose'da) doğru çalışır.
+# Hafta 5-6 · Docker ve ROS 2 — Sayfa 2 Notlarım
+ 
+> Araştırma notu. Kurulum henüz yapılmadı. Köprü olarak **UDP** seçtim, örnekler buna göre.
+ 
+---
+ 
+## 5. Kendi Dockerfile'ım
+ 
+**Amaç:** Container'da çalışacak Python kodum için kendi image'ımı hazırlamak.
+ 
+**Klasör yapısı:**
+```
+arac-projesi/
+├── Dockerfile      ← adı tam olarak bu, uzantısı yok
+└── arac.py         ← UDP ile veri gönderen kodum
+```
+ 
+**Benim Dockerfile'ım (UDP için):**
+```dockerfile
+FROM python:3.10-slim
+WORKDIR /app
+COPY arac.py .
+CMD ["python", "-u", "arac.py"]
+```
+ 
+- `RUN pip install roslibpy` satırı yok, çünkü rosbridge değil UDP kullanıyorum. UDP için gereken `socket` Python'un kendi içinde geliyor, ek kurulum gerekmiyor.
+- İleride `numpy` gibi bir kütüphane gerekirse `RUN pip install numpy` satırını `COPY`'den önce eklerim.
+- `WORKDIR /app` PDF'te yok ama işimi kolaylaştırıyor: container içindeki çalışma klasörünü `/app` yapıyor. `COPY` ve `CMD` bu klasörde çalışıyor.
+- `-u` da PDF'te yok: Python'un çıktıyı bekletmeden hemen yazmasını sağlıyor. Olmazsa `print` çıktıları terminale geç düşebiliyor.
+ 
+### Build ve çalıştırma
+```bash
+docker build -t arac-kodu .
+docker run --rm --network host arac-kodu
+```
+ 
+| Parça | Anlamı |
+|---|---|
+| `docker build` | Dockerfile'ı okuyup image üretir. |
+| `-t arac-kodu` | Image'a isim verir (tag). Vermezsem sadece uzun bir ID ile kalır. |
+| `.` | "Dockerfile ve dosyalar bu klasörde" demek (build context). Sondaki nokta unutulmamalı. |
+| `--rm` | Container durunca otomatik silinir. |
+| `--network host` | Container Ubuntu'nun ağını kullanır. UDP paketini `localhost`'a gönderince Ubuntu'daki köprü node'uma ulaşır. |
+ 
+### ❓ FROM, RUN, COPY ve CMD ne işe yarar?
+ 
+| Komut | Ne zaman çalışır? | Ne yapar? |
+|---|---|---|
+| `FROM` | Build başında | Temel alacağım hazır image'ı seçer. Dockerfile her zaman bununla başlar. |
+| `RUN` | Build sırasında | Image'ın içinde komut çalıştırır (paket kurmak gibi). Sonucu yeni bir katman olarak kalır. |
+| `COPY` | Build sırasında | Bilgisayarımdaki dosyayı image'ın içine kopyalar. Yeni bir katman oluşturur. |
+| `CMD` | Container her başladığında | Container açılınca çalışacak varsayılan komut. Katman oluşturmaz, sadece ayar olarak kaydedilir. |
+ 
+- `RUN` ile `CMD` farkı: `RUN` image yapılırken **bir kez** çalışır. `CMD` container **her açıldığında** çalışır.
+- Sıralama önemli: Az değişen satırlar (`FROM`, `RUN pip install`) üstte, sık değişen satırlar (`COPY arac.py`) altta olmalı. Böylece kodu değiştirince sadece alttaki adımlar yeniden yapılır ve build hızlı biter.
+ 
+---
+ 
+## 6. Docker Compose
+ 
+**Amaç:** `docker run` ile her seferinde yazdığım ayarları bir dosyaya yazmak ve tek komutla başlatmak.
+ 
+**`docker-compose.yml` (Dockerfile ile aynı klasörde):**
+```yaml
+services:
+  arac:
+    build: .
+    network_mode: host
+```
+ 
+| Satır | Anlamı |
+|---|---|
+| `services:` | Çalıştırılacak container'ların listesi. |
+| `arac:` | Service'e verdiğim isim. |
+| `build: .` | Image'ı bu klasördeki Dockerfile'dan üret. |
+| `network_mode: host` | `docker run`'daki `--network host` ile aynı şey. |
+ 
+**Girintiye dikkat:**
+- YAML'da girinti anlam taşır. `arac:` `services:`'in altında, `build:` ve `network_mode:` da `arac:`'ın altında olmalı.
+- **Tab değil boşluk** kullanılır, genelde 2 boşluk. Tab kullanırsam hata alırım.
+ 
+### Komutlar
+```bash
+docker compose up            # image yoksa build eder, container'ı başlatır
+docker compose up --build    # kodu değiştirdiysem: image'ı yeniden build edip başlatır
+docker compose down          # container'ı durdurur ve siler
+```
+ 
+- ⚠️ `docker compose up` image zaten varsa **yeniden build etmez**. Kodu değiştirdiysem `--build` eklemezsem eski kod çalışır.
+- `docker compose up -d` ile arka planda çalıştırırsam terminal boşa çıkar. Çıktıları `docker compose logs` ile görürüm.
+- Geliştirirken volume'ü de buraya yazabilirim, böylece her değişiklikte build gerekmez:
+```yaml
+services:
+  arac:
+    build: .
+    network_mode: host
+    volumes:
+      - .:/app
+```
+ 
+### ❓ docker run ile Compose arasındaki fark nedir?
+ 
+| | `docker run` | Docker Compose |
+|---|---|---|
+| Ayarlar nerede? | Her seferinde komut satırında yazılır | `docker-compose.yml` dosyasında bir kez yazılır |
+| Başlatma | Uzun komut, ayar unutulabilir | `docker compose up` yeterli |
+| Build | Ayrıca `docker build` gerekir | `build: .` ile kendisi yapar |
+| Birden fazla container | Her biri ayrı komutla | Hepsi tek dosyada, tek komutla |
+| Paylaşım | Komutu arkadaşıma ayrıca anlatmam gerekir | Dosya GitHub'da durur, herkes aynı ayarla çalıştırır |
+ 
+- Compose Docker'ın yerine geçmiyor, arka planda yine aynı Docker'ı kullanıyor. Sadece ayarları düzenli ve tekrar edilebilir hâle getiriyor.
+ 
+---
+ 
+## 7. rosbag2
+ 
+**Ne işe yarar:** ROS 2 topic'lerinden geçen mesajları kaydeder, sonra aynı sırayla ve aynı zamanlamayla tekrar oynatır. Araç ya da sensör olmadan, kaydedilmiş gerçek veriyle test yapmamı sağlar.
+ 
+> rosbag2 Ubuntu'da, ROS 2 tarafında çalışır. Container'da ROS olmadığı için orada kullanılmaz.
+ 
+### Deneme adımları (3 terminal)
+ 
+**Terminal 1: mesaj yayınlayan örnek node**
+```bash
+ros2 run demo_nodes_cpp talker
+```
+`/chatter` topic'ine sürekli "Hello World: 1, 2, 3..." mesajı yayınlar.
+ 
+**Terminal 2: kaydet**
+```bash
+ros2 bag record -o kayit /chatter
+```
+- `-o kayit`: Kayıt klasörünün adı.
+- `/chatter`: Kaydedilecek topic. Birden fazla topic yazılabilir, `-a` ile hepsi kaydedilir.
+- Birkaç saniye sonra **Ctrl+C** ile kaydı durdururum.
+ 
+**Kaydı incele**
+```bash
+ros2 bag info kayit
+```
+Kaydın süresini, mesaj sayısını, hangi topic'lerin ve hangi mesaj tiplerinin kaydedildiğini gösterir.
+ 
+**Oynat (talker kapalıyken)**
+```bash
+# Terminal 1'deki talker'ı Ctrl+C ile kapatırım
+ros2 bag play kayit                # Terminal 2
+ros2 topic echo /chatter           # Terminal 3: mesajları izlerim
+```
+Talker kapalı olmasına rağmen `/chatter`'da mesajlar akar, çünkü artık onları kayıt yayınlıyor.
+ 
+### Kendi node'larımla kullanma
+- Seçtiğim yolda container UDP ile veri gönderiyor, Ubuntu'daki köprü node'um bunu topic'e çeviriyor. **rosbag UDP paketlerini kaydedemez, sadece topic'leri kaydeder.** Yani köprünün yayınladığı topic'leri kaydederim:
+```bash
+ros2 bag record -o arac_kaydi /hiz /mesafe /karar
+```
+- Sonra `ros2 bag play arac_kaydi` ile container ve köprü çalışmadan aynı veriyi tekrar oynatıp karar veren node'umu test edebilirim.
+- Oynatırken kayıttaki `/karar` da yayınlanır. Karar node'umu test ediyorsam sadece girdileri kaydetmek ya da oynatmak daha doğru olur, yoksa iki farklı `/karar` karışır.
+ 
+### ❓ Kayıt klasöründe hangi dosyalar var?
+```
+kayit/
+├── metadata.yaml
+└── kayit_0.db3
+```
+- **`metadata.yaml`:** Kaydın bilgileri: süre, başlangıç zamanı, topic'ler, mesaj tipleri ve sayıları. `ros2 bag info` bu bilgileri gösterir.
+- **`kayit_0.db3`:** Mesajların kendisi. SQLite veritabanı dosyası, Foxy'de varsayılan format bu.
+- Kayıt büyürse ya da bölünürse `kayit_1.db3` gibi yeni dosyalar oluşabilir.
+- Yeni ROS 2 sürümlerinde varsayılan format `.mcap` olabiliyor. Ben Foxy kullandığım için `.db3` görmeyi bekliyorum, kurulumdan sonra kendim bakıp kontrol edeceğim.
+ 
+---
+ 
+## Özet: Sayfa 2'deki komutlar
+ 
+| Komut | Ne yapar? |
+|---|---|
+| `docker build -t arac-kodu .` | Dockerfile'dan `arac-kodu` image'ını üretir |
+| `docker run --rm --network host arac-kodu` | Image'dan container açar, Ubuntu'nun ağını kullanır |
+| `docker compose up` / `up --build` | Compose dosyasına göre başlatır / yeniden build edip başlatır |
+| `docker compose down` | Compose container'larını durdurur ve siler |
+| `ros2 bag record -o <ad> <topic>` | Topic'leri kaydeder |
+| `ros2 bag info <ad>` | Kaydın bilgilerini gösterir |
+| `ros2 bag play <ad>` | Kaydı tekrar oynatır |
+| `ros2 topic echo <topic>` | Topic'teki mesajları ekrana yazar |
