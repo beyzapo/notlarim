@@ -1,6 +1,6 @@
 # Hafta 5-6 · Docker ve ROS 2 — Sayfa 1 Notlarım
 
-> Araştırma notu. Kurulum henüz yapılmadı.
+> Araştırma notu. Kurulumu ve uygulamaları da yaptım, adımları "Uygulama Notlarım" bölümünde.
 
 ---
 
@@ -106,7 +106,7 @@ Başta birebir aynılar, sonra birbirinden **bağımsız** yaşarlar.
   1. **Dockerfile'ı paylaşmak (bizim yolumuz):** `Dockerfile` ve kodu GitHub'a koyarım. Herkes `docker build` ile aynı image'ı kendi bilgisayarında üretir.
   2. **Hazır image'ı paylaşmak:** `docker push` ile Docker Hub'a yüklerim, arkadaşım `docker pull` ile indirir.
 
-### Denemek için (kurulumdan sonra)
+### Denemek için
 ```bash
 docker pull ubuntu:20.04
 docker run -it --name kutu1 ubuntu:20.04 bash   # terminal 1
@@ -122,10 +122,10 @@ docker images              # ubuntu:20.04 hâlâ duruyor
 
 ---
 
-## 2. Kurulum (sadece adımları öğrendim, henüz yapmadım)
+## 2. Kurulum
 
-1. Ubuntu'da terminalden kurulacak. Docker Desktop şart değil.
-2. Resmi sayfadaki **apt repository** yöntemi izlenecek: `docs.docker.com/engine/install/ubuntu`
+1. Ubuntu'da terminalden kurulur. Docker Desktop şart değil.
+2. Resmi sayfadaki **apt repository** yöntemi izlenir: `docs.docker.com/engine/install/ubuntu`
    - Kısaca: Docker'ın kendi paket deposunu sisteme ekleyip `apt` ile kurmak. Böylece güncellemeler de `apt` üzerinden gelir.
 3. `sudo usermod -aG docker $USER`
    - Kendimi `docker` grubuna eklerim. Böylece her komutun başına `sudo` yazmam gerekmez.
@@ -187,19 +187,20 @@ docker images              # ubuntu:20.04 hâlâ duruyor
 | **Artısı** | Hazır ve standart bir araç, köprüyü yazmak zorunda değilim. Topic adlarını ve mesaj tiplerini doğrudan kullanırım. | Ek paket kurmam gerekmez. Hafif ve hızlı. Neyin nasıl gittiğini tam olarak anlarım. |
 | **Eksisi** | Ek paket kurulumu gerekir. JSON/WebSocket biraz ek yük ve gecikme getirir. Bir kütüphaneye bağımlı olurum. | Köprü kodunu kendim yazarım. UDP paketin ulaştığını garanti etmez. Mesaj formatını kendim belirlemem gerekir. |
 
-**Benim seçimim:** UDP köprüsü
+**Benim seçimim:** rosbridge
 
 **Neden:**
-- rosbridge'de ağ kısmını kütüphane hallediyor ve arka planda ne olduğunu görmüyorum. UDP'de ise container'dan ROS'a giden yolu baştan sona kendim kuruyorum, böylece Docker ile ROS 2'nin birbirine nasıl bağlandığını tam olarak anlıyorum.
-- Yazmam gereken kod da fazla değil. Container tarafında veriyi gönderen birkaç satırlık `socket` kodu, Ubuntu tarafında da gelen veriyi topic'e yayınlayan basit bir ROS 2 node'u yeterli.
-- Göndereceğim veriler de UDP'ye uygun. Hız ve mesafe sürekli geliyor ve benim için önemli olan hep en son değer. Arada bir paket kaybolsa bile hemen arkasından yenisi geliyor.
-- Ek kurulum gerekmiyor, Python'un kendi `socket` kütüphanesi yetiyor. Dockerfile'a `roslibpy` eklememe de gerek kalmıyor.
+- Köprü hazır geliyor. Ubuntu tarafında ayrıca bir ROS 2 node'u yazmam gerekmiyor, sadece container'daki Python kodunu yazıyorum.
+- Topic adlarını ve mesaj tiplerini (`std_msgs/msg/Float32` gibi) kodda doğrudan kullanabiliyorum, kendi mesaj formatımı belirlemem gerekmiyor.
+- İki yönlü çalışıyor: aynı bağlantı üzerinden hem `/hiz` ve `/mesafe` yayınlıyorum hem de `/karar`'ı dinliyorum.
+- WebSocket TCP üzerinde çalıştığı için bağlantı açıkken kaybolan paketler yeniden gönderilir. UDP'de böyle bir garanti yok.
 
 **Dikkat edeceklerim:**
-- Her şey aynı bilgisayarda (`localhost`) çalıştığı için rosbridge ile aradaki hız farkı aslında çok az. Seçme sebebim hızdan çok hafif olması ve sürekli akan veriye uygun olması.
-- UDP paketin ulaştığını garanti etmiyor. `/karar` kaybolmasın diye son kararı tek sefer değil, sürekli tekrar göndereceğim.
-- Mesaj formatını kendim belirleyeceğim, en kolayı JSON: `{"hiz": 12.5, "mesafe": 3.2}`
-- Ubuntu tarafındaki köprü node'unu `rclpy` ile yazacağım. Container'daki kodda ise `rclpy` kullanmayacağım, orada ROS yok.
+- Container'dan önce Ubuntu'da rosbridge açık olmalı, yoksa `Failed to connect to ROS` hatası alırım.
+- Container'ı `--network host` ile çalıştırmalıyım, yoksa `localhost:9090` Ubuntu'ya ulaşmaz.
+- Dockerfile'a `RUN pip install roslibpy` eklemeliyim.
+- JSON/WebSocket UDP'ye göre biraz ek yük getiriyor ama hız ve mesafe gibi küçük veriler için sorun değil.
+- Container'daki kodda `rclpy` kullanmayacağım, orada ROS yok.
 
 ---
 
@@ -261,8 +262,9 @@ Container (ROS yok)                    Ubuntu (ROS 2 Foxy var)
 - Kodu Ubuntu'daki proje klasörümde normal bir `.py` dosyasına yazarım:
 
 ```
-arac-projesi/
+arac-kodu/
 ├── Dockerfile
+├── docker-compose.yml
 └── arac.py
 ```
 
@@ -292,7 +294,7 @@ docker run --rm --network host -v $(pwd):/app -w /app arac-kodu
 - Geliştirirken volume ile çalışırım. Kod son hâlini alınca bir kez build alırım, böylece image'da da güncel kod olur ve volume olmadan da (arkadaşlarımda, Docker Compose'da) doğru çalışır.
 # Hafta 5-6 · Docker ve ROS 2 — Sayfa 2 Notlarım
  
-> Araştırma notu. Kurulum henüz yapılmadı. Köprü olarak **UDP** seçtim, örnekler buna göre.
+> Araştırma notu. Köprü olarak **rosbridge** seçtim, örnekler buna göre. Yaptığım adımlar "Uygulama Notlarım" bölümünde.
  
 ---
  
@@ -302,20 +304,21 @@ docker run --rm --network host -v $(pwd):/app -w /app arac-kodu
  
 **Klasör yapısı:**
 ```
-arac-projesi/
+arac-kodu/
 ├── Dockerfile      ← adı tam olarak bu, uzantısı yok
-└── arac.py         ← UDP ile veri gönderen kodum
+└── arac.py         ← rosbridge'e bağlanan kodum
 ```
  
-**Benim Dockerfile'ım (UDP için):**
+**Benim Dockerfile'ım (rosbridge için):**
 ```dockerfile
 FROM python:3.10-slim
 WORKDIR /app
+RUN pip install roslibpy
 COPY arac.py .
 CMD ["python", "-u", "arac.py"]
 ```
  
-- `RUN pip install roslibpy` satırı yok, çünkü rosbridge değil UDP kullanıyorum. UDP için gereken `socket` Python'un kendi içinde geliyor, ek kurulum gerekmiyor.
+- `RUN pip install roslibpy`: rosbridge'e bağlanmak için gereken kütüphaneyi image'ın içine kurar.
 - İleride `numpy` gibi bir kütüphane gerekirse `RUN pip install numpy` satırını `COPY`'den önce eklerim.
 - `WORKDIR /app` PDF'te yok ama işimi kolaylaştırıyor: container içindeki çalışma klasörünü `/app` yapıyor. `COPY` ve `CMD` bu klasörde çalışıyor.
 - `-u` da PDF'te yok: Python'un çıktıyı bekletmeden hemen yazmasını sağlıyor. Olmazsa `print` çıktıları terminale geç düşebiliyor.
@@ -332,7 +335,7 @@ docker run --rm --network host arac-kodu
 | `-t arac-kodu` | Image'a isim verir (tag). Vermezsem sadece uzun bir ID ile kalır. |
 | `.` | "Dockerfile ve dosyalar bu klasörde" demek (build context). Sondaki nokta unutulmamalı. |
 | `--rm` | Container durunca otomatik silinir. |
-| `--network host` | Container Ubuntu'nun ağını kullanır. UDP paketini `localhost`'a gönderince Ubuntu'daki köprü node'uma ulaşır. |
+| `--network host` | Container Ubuntu'nun ağını kullanır. `localhost:9090` Ubuntu'daki rosbridge'e ulaşır. |
  
 ### ❓ FROM, RUN, COPY ve CMD ne işe yarar?
  
@@ -436,17 +439,17 @@ Kaydın süresini, mesaj sayısını, hangi topic'lerin ve hangi mesaj tiplerini
 ```bash
 # Terminal 1'deki talker'ı Ctrl+C ile kapatırım
 ros2 bag play kayit                # Terminal 2
-ros2 topic echo /chatter           # Terminal 3: mesajları izlerim
+ros2 topic echo /chatter std_msgs/msg/String   # Terminal 3: mesajları izlerim
 ```
 Talker kapalı olmasına rağmen `/chatter`'da mesajlar akar, çünkü artık onları kayıt yayınlıyor.
  
 ### Kendi node'larımla kullanma
-- Seçtiğim yolda container UDP ile veri gönderiyor, Ubuntu'daki köprü node'um bunu topic'e çeviriyor. **rosbag UDP paketlerini kaydedemez, sadece topic'leri kaydeder.** Yani köprünün yayınladığı topic'leri kaydederim:
+- Container verileri rosbridge üzerinden topic'lere yayınlıyor. rosbag da bu topic'leri normal ROS 2 topic'i gibi kaydediyor:
 ```bash
-ros2 bag record -o arac_kaydi /hiz /mesafe /karar
+ros2 bag record -o kayit_arac /hiz /mesafe
 ```
-- Sonra `ros2 bag play arac_kaydi` ile container ve köprü çalışmadan aynı veriyi tekrar oynatıp karar veren node'umu test edebilirim.
-- Oynatırken kayıttaki `/karar` da yayınlanır. Karar node'umu test ediyorsam sadece girdileri kaydetmek ya da oynatmak daha doğru olur, yoksa iki farklı `/karar` karışır.
+- Sonra `ros2 bag play kayit_arac` ile container çalışmadan aynı veriyi tekrar oynatıp karar veren node'umu test edebilirim.
+- `/karar`'ı da kaydedersem oynatırken o da yayınlanır. Karar node'umu test ediyorsam sadece girdileri kaydetmek ya da oynatmak daha doğru olur, yoksa iki farklı `/karar` karışır.
  
 ### ❓ Kayıt klasöründe hangi dosyalar var?
 ```
@@ -465,6 +468,7 @@ kayit/
  
 | Komut | Ne yapar? |
 |---|---|
+| `ros2 launch rosbridge_server rosbridge_websocket_launch.xml` | Ubuntu'da rosbridge'i başlatır (9090 portu) |
 | `docker build -t arac-kodu .` | Dockerfile'dan `arac-kodu` image'ını üretir |
 | `docker run --rm --network host arac-kodu` | Image'dan container açar, Ubuntu'nun ağını kullanır |
 | `docker compose up` / `up --build` | Compose dosyasına göre başlatır / yeniden build edip başlatır |
@@ -474,9 +478,173 @@ kayit/
 | `ros2 bag play <ad>` | Kaydı tekrar oynatır |
 | `ros2 topic echo <topic>` | Topic'teki mesajları ekrana yazar |
 
+---
 
+# Hafta 5-6 · Docker ve ROS 2 — Uygulama Notlarım
 
- Görüntü İşleme — Notlarım
+> Yaptığım kurulumlar ve denemeler. Ortam: Ubuntu 20.04, ROS 2 Foxy. Köprü: rosbridge.
+
+---
+
+## U1. Docker kurulumu
+
+**1. Docker'ın apt deposunu ekledim:**
+```bash
+sudo apt update && sudo apt install -y ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu focal stable" | sudo tee /etc/apt/sources.list.d/docker.list
+sudo apt update
+```
+
+**2. Docker'ı kurdum:**
+```bash
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+**3. Test ettim:**
+```bash
+sudo docker run hello-world
+docker compose version
+```
+
+**4. `sudo` yazmadan kullanmak için kendimi gruba ekledim**, sonra bilgisayarı yeniden başlattım:
+```bash
+sudo usermod -aG docker $USER
+```
+
+- **Karşılaştığım sorun:** İlk denemede `Command 'docker' not found` çıktı, yani Docker henüz kurulmamıştı. Terminalin önerdiği `snap` ve `docker.io` yerine resmi depoyu ekleyip kurunca düzeldi.
+- **Not:** Docker'ın sayfası artık Ubuntu 20.04'ü desteklenen sürümler arasında göstermiyor, ama 20.04 (focal) paketleri depoda duruyor.
+
+---
+
+## U2. Temel komut denemeleri
+
+```bash
+docker pull ubuntu:20.04
+docker images
+docker run -it --rm ubuntu:20.04          # içeri girdim, exit ile çıktım
+docker run -dit --name deneme ubuntu:20.04 # arka planda açtım
+docker ps
+docker exec -it deneme bash               # çalışan container'a girdim
+docker stop deneme
+docker ps -a                              # durmuş hâlde görünür
+docker rm deneme
+docker rmi ubuntu:20.04
+```
+
+- `-d` container'ı arka planda çalıştırır.
+- `run` ile açılan bash'ten `exit` deyince container durur. `exec` ile girip `exit` deyince container çalışmaya devam eder.
+
+---
+
+## U3. rosbridge kurulumu
+
+```bash
+source /opt/ros/foxy/setup.bash
+echo $ROS_DISTRO                          # foxy
+sudo apt install -y ros-foxy-rosbridge-suite
+ros2 launch rosbridge_server rosbridge_websocket_launch.xml
+```
+
+- Bu terminal sürekli açık kalmalı.
+- Kontrol (başka terminalde): `ros2 node list` ve `ss -ltn | grep 9090`
+
+---
+
+## U4. Container'ı ROS 2'ye bağlama
+
+`~/arac-kodu` klasöründe `arac.py` ve `Dockerfile` oluşturdum (Dockerfile 5. bölümdeki ile aynı).
+
+**`arac.py`:** `/hiz` ve `/mesafe` topic'lerine saniyede bir yayın yapar, `/karar`'ı dinler.
+```python
+import time
+import roslibpy
+
+ros = roslibpy.Ros(host='localhost', port=9090)
+ros.run()
+print('rosbridge baglantisi:', ros.is_connected)
+
+hiz_pub = roslibpy.Topic(ros, '/hiz', 'std_msgs/msg/Float32')
+mesafe_pub = roslibpy.Topic(ros, '/mesafe', 'std_msgs/msg/Float32')
+karar_sub = roslibpy.Topic(ros, '/karar', 'std_msgs/msg/String')
+
+karar_sub.subscribe(lambda msg: print('Gelen karar:', msg['data']))
+
+mesafe = 10.0
+try:
+    while True:
+        hiz_pub.publish(roslibpy.Message({'data': 1.5}))
+        mesafe_pub.publish(roslibpy.Message({'data': mesafe}))
+        print(f'Gonderildi: hiz=1.5 mesafe={mesafe}')
+        mesafe = mesafe - 0.5 if mesafe > 0.5 else 10.0
+        time.sleep(1)
+except KeyboardInterrupt:
+    pass
+finally:
+    ros.terminate()
+```
+
+**Build edip çalıştırdım:**
+```bash
+docker build -t arac-kodu .
+docker run --rm --network host arac-kodu
+```
+
+**İki yönü de test ettim (başka terminalde):**
+```bash
+ros2 topic echo /mesafe                   # container → ROS
+ros2 topic pub -r 1 /karar std_msgs/msg/String "{data: 'DUR'}"   # ROS → container
+```
+
+- **Sonuç:** Container'ın terminalinde `Gelen karar: DUR` yazısını gördüm, köprü çalışıyor.
+- **Karşılaştığım sorun:** `DUR` ilk denemede gelmedi, terminalleri kontrol edip tekrar deneyince geldi. Aynı anda üç şey açık olmalı: rosbridge, container ve `ros2 topic pub`. Mesaj, yayını yaptığım terminalde değil container'ın terminalinde görünür.
+- Bağlantıyı kontrol etmek için: `ros2 topic info /karar` (1 publisher ve 1 subscription görünmeli).
+
+---
+
+## U5. Docker Compose denemesi
+
+Aynı klasöre 6. bölümdeki `docker-compose.yml` dosyasını ekledim.
+```bash
+docker compose up                         # Ctrl+C ile durdurdum
+docker compose down
+```
+
+- Uzun `docker run` komutuna gerek kalmadan aynı container açıldı.
+- rosbridge yine önceden açık olmalı, Compose onu başlatmaz.
+
+---
+
+## U6. rosbag2 denemesi
+
+**1. `/chatter` ile:**
+```bash
+ros2 run demo_nodes_cpp talker                 # Terminal 1
+ros2 bag record -o kayit /chatter              # Terminal 2, Ctrl+C ile durdurdum
+ros2 bag info kayit
+ls kayit
+# talker'ı kapattım
+ros2 topic echo /chatter std_msgs/msg/String   # Terminal 3
+ros2 bag play kayit                            # Terminal 2
+```
+
+**2. Kendi topic'lerimle:**
+```bash
+ros2 bag record -o kayit_arac /hiz /mesafe     # container çalışırken
+# container'ı durdurdum
+ros2 topic echo /mesafe std_msgs/msg/Float32
+ros2 bag play kayit_arac
+```
+
+- **Sonuç:** Talker ve container kapalıyken de mesajlar aktı, çünkü onları kayıt yayınladı.
+- `echo` komutuna mesaj tipini de yazdım. Topic'te henüz yayın yokken tip yazılmazsa komut hata verebilir.
+- Aynı isimde bir kayıt klasörü varsa yeni kayıt başlamaz, başka bir ad vermek gerekir.
+
+---
+
+# Görüntü İşleme — Notlarım
 
 > Görüntü işlemede kullanılan node'lar hakkında bilgi notu.
 
